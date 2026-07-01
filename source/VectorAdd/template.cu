@@ -1,14 +1,24 @@
-#include <cuda_runtime.h> 
-#include <device_launch_parameters.h> 
+#include <cuda_runtime.h>
+#include <device_launch_parameters.h>
 #include <wb.h>
-#include<stdio.h>
+
+#define wbCheck(stmt)                                                     \
+  do {                                                                    \
+    cudaError_t err = stmt;                                               \
+    if (err != cudaSuccess) {                                             \
+      wbLog(ERROR, "Failed to run stmt ", #stmt);                         \
+      wbLog(ERROR, "Got CUDA error ...  ", cudaGetErrorString(err));      \
+      return -1;                                                          \
+    }                                                                     \
+  } while (0)
 
 //- e .\VectorAdd\Dataset\0\output.raw
 //- i .\VectorAdd\Dataset\0\input0.raw, .\VectorAdd\Dataset\0\input1.raw
 //- o .\VectorAdd\Dataset\0\myoutput.raw - t vector
 //> .\VectorAdd\Dataset\0\result.txt
 
-__global__ void vecAdd(float* in1, float* in2, float* out, int len) {
+__global__ void vecAdd(const float* __restrict__ in1, const float* __restrict__ in2,
+	float* __restrict__ out, int len) {
 	//@@ Insert code to implement vector addition here
 
 	int i = threadIdx.x + blockDim.x * blockIdx.x;
@@ -34,17 +44,9 @@ int main(int argc, char** argv) {
 
 	hostInput1 = (float*)wbImport(wbArg_getInputFile(args, 0), &inputLength); // takes in the input file input0.raw from the 1st arg and input1.raw from 2nd arg.
 
-	printf("input length = %d\n", inputLength); //inputLength address is passed to wbImport function and its value is set based upon the first value in the input1.raw file (16).
-
-	printf("host Input 1 = %f\n", *hostInput1); // points to the 1st value of the vector in input0.raw (-0.80).
-
 	hostInput2 = (float*)wbImport(wbArg_getInputFile(args, 1), &inputLength);
 
-	printf("host Input 2 = %f\n", *hostInput2); // points to the 1st value of the vector in input1.raw (2.00).
-
-	hostOutput = (float*)malloc(inputLength * sizeof(float)); //allocates float array[16] (16 * sizeof(float))
-
-	printf("host Output = %f\n", *hostOutput);
+	hostOutput = (float*)malloc(inputLength * sizeof(float));
 
 	wbTime_stop(Generic, "Importing data and creating memory on host");
 
@@ -53,33 +55,31 @@ int main(int argc, char** argv) {
 	wbTime_start(GPU, "Allocating GPU memory.");
 	//@@ Allocate GPU memory here
 
-	cudaMalloc((void**)&deviceInput1, inputLength * sizeof(float));
-
-	cudaMalloc((void**)&deviceInput2, inputLength * sizeof(float));
-
-	cudaMalloc((void**)&deviceOutput, inputLength * sizeof(float));
+	wbCheck(cudaMalloc((void**)&deviceInput1, inputLength * sizeof(float)));
+	wbCheck(cudaMalloc((void**)&deviceInput2, inputLength * sizeof(float)));
+	wbCheck(cudaMalloc((void**)&deviceOutput, inputLength * sizeof(float)));
 
 	wbTime_stop(GPU, "Allocating GPU memory.");
 
 	wbTime_start(GPU, "Copying input memory to the GPU.");
 	//@@ Copy memory to the GPU here
 
-	cudaMemcpy(deviceInput1, hostInput1, inputLength * sizeof(float), cudaMemcpyHostToDevice);
-
-	cudaMemcpy(deviceInput2, hostInput2, inputLength * sizeof(float), cudaMemcpyHostToDevice);
+	wbCheck(cudaMemcpy(deviceInput1, hostInput1, inputLength * sizeof(float), cudaMemcpyHostToDevice));
+	wbCheck(cudaMemcpy(deviceInput2, hostInput2, inputLength * sizeof(float), cudaMemcpyHostToDevice));
 
 	wbTime_stop(GPU, "Copying input memory to the GPU.");
 
 	//@@ Initialize the grid and block dimensions here
 
-	dim3 gridDim((inputLength - 1) / 256 + 1, 1, 1);
+	dim3 dimGrid((inputLength - 1) / 256 + 1, 1, 1);
 
-	dim3 blockDim(256, 1, 1);
+	dim3 dimBlock(256, 1, 1);
 
 	wbTime_start(Compute, "Performing CUDA computation");
 	//@@ Launch the GPU Kernel here
 
-	vecAdd << <gridDim, blockDim >> > (deviceInput1, deviceInput2, deviceOutput, inputLength);
+	vecAdd << <dimGrid, dimBlock >> > (deviceInput1, deviceInput2, deviceOutput, inputLength);
+	wbCheck(cudaGetLastError());
 
 	cudaDeviceSynchronize();
 	wbTime_stop(Compute, "Performing CUDA computation");
@@ -87,17 +87,16 @@ int main(int argc, char** argv) {
 	wbTime_start(Copy, "Copying output memory to the CPU");
 	//@@ Copy the GPU memory back to the CPU here
 
-	cudaMemcpy(hostOutput, deviceOutput, inputLength * sizeof(float), cudaMemcpyDeviceToHost);
+	wbCheck(cudaMemcpy(hostOutput, deviceOutput, inputLength * sizeof(float), cudaMemcpyDeviceToHost));
 
 	wbTime_stop(Copy, "Copying output memory to the CPU");
 
 	wbTime_start(GPU, "Freeing GPU Memory");
 	//@@ Free the GPU memory here
 
-	cudaFree(deviceInput1);
-	cudaFree(deviceInput2);
-	cudaFree(deviceOutput);
-
+	wbCheck(cudaFree(deviceInput1));
+	wbCheck(cudaFree(deviceInput2));
+	wbCheck(cudaFree(deviceOutput));
 
 	wbTime_stop(GPU, "Freeing GPU Memory");
 
