@@ -14,10 +14,9 @@
     }                                                                     \
   } while (0)
 
-// Compute C = A * B
-// Compute C = A * B
-// Compute C = A * B
-__global__ void matrixMultiplyShared(float* A, float* B, float* C, int numARows, int numAColumns, int numBColumns) {
+// Compute C = A * B using shared-memory tiling
+__global__ void matrixMultiplyShared(const float* __restrict__ A, const float* __restrict__ B,
+    float* __restrict__ C, int numARows, int numAColumns, int numBColumns) {
     //@@ Insert code to implement tiled matrix multiplication here
     //@@ You have to use shared memory to write this kernel
 
@@ -55,13 +54,11 @@ __global__ void matrixMultiplyShared(float* A, float* B, float* C, int numARows,
         }
 
         __syncthreads();
+#pragma unroll
         for (int i = 0; i < TILE_WIDTH; i++) {
-
-        pvalue = pvalue + ds_A[ty][i] * ds_B[i][tx];
-
-        
+            pvalue += ds_A[ty][i] * ds_B[i][tx];
         }
-		__syncthreads();
+        __syncthreads();
     }
 
     if (row < numARows && col < numBColumns) {
@@ -124,14 +121,13 @@ int main(int argc, char** argv) {
     wbTime_stop(GPU, "Copying input memory to the GPU.");
 
     //@@ Initialize the grid and block dimensions here
-    //dim3 dimBlock(TILE_WIDTH, TILE_WIDTH);
-    //dim3 dimGrid((numCColumns + TILE_WIDTH - 1) / TILE_WIDTH, (numCRows + TILE_WIDTH - 1) / TILE_WIDTH);
     dim3 dimGrid((numCColumns - 1) / TILE_WIDTH + 1, (numCRows - 1) / TILE_WIDTH + 1, 1);
     dim3 dimBlock(TILE_WIDTH, TILE_WIDTH, 1);
 
     wbTime_start(Compute, "Performing CUDA computation");
     //@@ Launch the GPU Kernel here
     matrixMultiplyShared << <dimGrid, dimBlock >> > (deviceA, deviceB, deviceC, numARows, numAColumns, numBColumns);
+    wbCheck(cudaGetLastError());
 
     cudaDeviceSynchronize();
     wbTime_stop(Compute, "Performing CUDA computation");
